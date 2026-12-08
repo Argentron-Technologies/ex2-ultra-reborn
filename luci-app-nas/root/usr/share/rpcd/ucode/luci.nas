@@ -118,6 +118,14 @@ function raid_info() {
 		});
 	}
 
+	/* RAID 0 has no degraded counter: a member whose disk is gone keeps its dev-* entry,
+	 * so count the members whose partition still exists instead */
+	let level = read1(`${md}/level`);
+	if (level == 'raid0') {
+		for (let m in members)
+			if (read1(`/sys/class/block/${m.dev}/dev`) == null) { m.state = 'missing'; degraded++; }
+	}
+
 	let pct = null, finish = null;
 	if (action == 'recover' || action == 'resync') {
 		let done = split(read1(`${md}/sync_completed`) ?? '', ' / ');
@@ -130,12 +138,12 @@ function raid_info() {
 	// "broken": RAID 0 with a member disk gone (it has no degraded mode)
 	let words = (state == 'clear' || state == 'inactive') ? [ 'not running' ]
 		: ((state == 'broken') ? [ 'failed' ] : [ state ]);
-	if (degraded > 0) push(words, 'degraded');
+	if (degraded > 0 && level != 'raid0') push(words, 'degraded');
 	if (action == 'recover') push(words, 'recovering');
 	if (action == 'resync') push(words, 'resyncing');
 
 	return {
-		level: read1(`${md}/level`),
+		level: level,
 		state: join(', ', words),
 		total: total,
 		active: total - degraded,
