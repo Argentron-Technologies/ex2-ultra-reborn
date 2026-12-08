@@ -16,6 +16,8 @@
     .\setup.cmd alerts     optional: e-mail alerts
     .\setup.cmd update     later: re-copy scripts, dashboard and theme only
 
+    .\setup.cmd data -Raid0   experimental: use a WD RAID 0 data array instead (no second copy)
+
   Optional plugins (plugins.cmd runs this script with 'plugins' and the same rules):
     .\plugins.cmd                      list the plugins
     .\plugins.cmd nfs                  what the NFS plugin does and its commands
@@ -29,6 +31,8 @@ param(
 	[ValidateSet('key', 'check', 'packages', 'data', 'install', 'alerts', 'update', 'plugins')]
 	[string]$Command,
 	[string]$Nas = $env:NAS,
+	# data only: also accept a RAID 0 data array (experimental)
+	[switch]$Raid0,
 	# plugins only: the plugin name, its command and arguments (e.g. nfs add Media)
 	[Parameter(ValueFromRemainingArguments = $true)]
 	[string[]]$PluginArgs
@@ -111,6 +115,10 @@ if ($Command -eq 'key') {
 # arguments go in single quotes (folder names may have spaces); no double quotes, which
 # Windows PowerShell 5.1 passes on incorrectly to native programs.
 $run = "setup.sh $Command"
+if ($Raid0) {
+	if ($Command -ne 'data') { Stop-Setup '-Raid0 only goes with the data step:  .\setup.cmd data -Raid0' }
+	$run = 'setup.sh data --raid0'
+}
 if ($Command -eq 'plugins') {
 	foreach ($a in $PluginArgs) {
 		if ($a -match '[''"`$\\]') { Stop-Setup "unsupported character in '$a'." }

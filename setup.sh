@@ -11,6 +11,8 @@
 #   ./setup.sh alerts     optional: e-mail alerts (asks for SMTP details)
 #   ./setup.sh update     later: re-copy scripts, dashboard and theme only
 #
+#   ./setup.sh data --raid0   experimental: use a WD RAID 0 data array instead (no second copy)
+#
 #   NAS=root@192.168.1.50 ./setup.sh check      (default: root@nas.local, or root@openwrt.local)
 #
 # Nothing here writes to the disks' data, partitions or RAID metadata.
@@ -161,11 +163,17 @@ cmd_data() {
 	# partition in /proc/partitions, including the raw NAND (froze a user's NAS in `check`).
 	all=$(on 'echo "DEVICE /dev/sd*" > /tmp/nas-mdscan.conf; mdadm --examine --scan --verbose --config=/tmp/nas-mdscan.conf 2>/dev/null' | awk '/^ARRAY/ {if (l) print l; l=$0; next} {l=l " " $1} END {if (l) print l}')
 	echo "${all:-  (no RAID metadata on any disk)}"
-	# WD's data volume is RAID 1 on partition 2 of the disks (partition 1 is WD's swap)
-	arrays=$(printf '%s\n' "$all" | grep 'level=raid1' | grep -E 'devices=/dev/sd[a-z]2(,/dev/sd[a-z]2)*$' || true)
+	# WD's data volume is RAID 1 on partition 2 of the disks (partition 1 is WD's swap).
+	# RAID 0 (striped, no second copy) only with --raid0: not yet tried on a real WD RAID 0 array.
+	levels='raid1'; [ "$RAID0" = 1 ] && levels='raid[01]'
+	arrays=$(printf '%s\n' "$all" | grep -E "level=$levels " | grep -E 'devices=/dev/sd[a-z]2(,/dev/sd[a-z]2)*$' || true)
 	n=$(printf '%s\n' "$arrays" | grep -c UUID= || true)
-	[ "$n" -ge 1 ] || die "no RAID 1 data mirror (partition 2) found. Create one in the WD dashboard ('RAID 1') before installing OpenWrt; this script never creates or formats arrays."
-	echo; echo "Data mirror:"; printf '%s\n' "$arrays"
+	if [ "$n" -lt 1 ]; then
+		printf '%s\n' "$all" | grep 'level=raid0 ' | grep -qE 'devices=/dev/sd[a-z]2(,/dev/sd[a-z]2)*$' && \
+			die "found a RAID 0 data array, not RAID 1. RAID 0 support is experimental: to use it anyway, run  $RUN data $RAID0_FLAG"
+		die "no RAID 1 data mirror (partition 2) found. Create one in the WD dashboard ('RAID 1') before installing OpenWrt; this script never creates or formats arrays."
+	fi
+	echo; echo "Data array:"; printf '%s\n' "$arrays"
 	if [ "$n" -gt 1 ]; then
 		echo "Several candidates found."
 		printf 'Paste the UUID to use: '; read -r uuid < /dev/tty
@@ -173,6 +181,19 @@ cmd_data() {
 		uuid=$(printf '%s\n' "$arrays" | sed -n 's/.*UUID=\([0-9a-f:]*\).*/\1/p')
 	fi
 	echo "$uuid" | grep -qE '^[0-9a-f]{8}(:[0-9a-f]{8}){3}$' || die "not a valid array UUID: $uuid"
+	level=$(printf '%s\n' "$arrays" | grep -F "UUID=$uuid" | sed -n 's/.*level=\(raid[01]\) .*/\1/p' | head -n 1)
+	[ -n "$level" ] || die "array $uuid is not one of the arrays listed above"
+	if [ "$level" = raid0 ]; then
+		echo
+		echo "NOTE: this is RAID 0 (striped). There is no second copy of your data: if either disk"
+		echo "fails, everything on the data volume is lost. RAID 0 support is experimental and has"
+		echo "not been tried on a real WD RAID 0 array yet. Have a backup before you go on."
+		on 'apk info -e kmod-md-raid0 >/dev/null 2>&1' || {
+			say "installing kmod-md-raid0 (NAS needs internet)"
+			on 'apk add kmod-md-raid0' || die "could not install kmod-md-raid0"
+		}
+		# Attended Sysupgrade builds its image with every installed package, so this one stays
+	fi
 	echo
 	echo "This sets the NAS to assemble array $uuid as /dev/md1 and mount it at /mnt/data (ext4)."
 	echo "It only changes /etc/config/mdadm and /etc/config/fstab (backups: *.bak-setup). No disk writes."
@@ -367,7 +388,15 @@ cmd_alerts() {
 
 case "$1" in
 	check|packages|data|install|alerts|update) ;;
-	*) sed -n '2,17p' "$0"; exit 1 ;;
+	*) sed -n '2,19p' "$0"; exit 1 ;;
+esac
+# data --raid0: also accept a RAID 0 data array (experimental, see cmd_data)
+RAID0=0
+if [ "$NAS" = local ]; then RAID0_FLAG='-Raid0'; else RAID0_FLAG='--raid0'; fi
+case "$1 $2" in
+	"data --raid0") RAID0=1 ;;
+	*" ") ;;
+	*) die "unknown option '$2'" ;;
 esac
 find_nas "$1"
 guard

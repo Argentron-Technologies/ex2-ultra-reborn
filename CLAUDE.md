@@ -166,6 +166,12 @@ Trust them over forum posts, and over your own assumptions.
 **Disks and RAID**
 - WD layout per disk: p1 = swap (one md array per disk, metadata 1.2), p2 = data (RAID 1
   `md1`, metadata **1.0**, ext4), p3/p4 = small WD partitions.
+- RAID 0 is opt-in (`setup.sh data --raid0`, Windows `-Raid0`; issue #5), not yet tried on a
+  real WD RAID 0 array, so whether WD also puts it on p2 with metadata 1.0 is unverified.
+  Kernel facts (Linux 6.12 `drivers/md/md.c`): a personality without `sync_request` (RAID 0)
+  has no `degraded`, `sync_action` or `mismatch_cnt` files, and `array_state` reads `broken`
+  once a member is gone (only shown while the array is otherwise `clean`). `nas-watch` and
+  the dashboard branch on `/sys/block/md1/md/level`.
 - After `block-mount` is installed, OpenWrt writes disabled fstab entries for `/mnt/sda2`
   and `/mnt/sdb2` (the raw members). `setup.sh data` deletes them and sets `anon_mount=0`.
 - Boot order: mdadm (S13) assembles `md1`, then `nas-datamount` (S14) runs `block mount`.

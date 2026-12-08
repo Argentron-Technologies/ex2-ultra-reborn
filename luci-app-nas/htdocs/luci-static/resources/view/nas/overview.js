@@ -14,6 +14,8 @@ function raidStatus(r) {
 	if (r.rebuild != null || s.indexOf('recover') >= 0 || s.indexOf('resync') >= 0)
 		return { text: _('Rebuilding') + (r.rebuild != null ? ' ' + r.rebuild + '%' : ''), kind: 'info', tile: '' };
 	if (s.indexOf('fail') >= 0 || r.active == 0) return { text: _('Failed'), kind: 'bad', tile: 'grey' };
+	/* RAID 0 (setup.sh data --raid0): striped, no second copy. Chosen on purpose, so not a warning. */
+	if (r.level == 'raid0') return { text: _('RAID 0, no copy'), kind: 'info', tile: '' };
 	if (s.indexOf('degraded') >= 0 || r.active < r.total) return { text: _('Not protected'), kind: 'warn', tile: 'orange' };
 	return { text: _('Protected'), kind: 'ok', tile: 'green' };
 }
@@ -25,6 +27,9 @@ function headline(d) {
 	if (!st || !st.mounted) return [ _('Storage is offline.'), _('Check the disks.') ];
 	if (failing) return [ _('Needs attention.'), _('A disk is failing.') ];
 	if (r && r.rebuild != null) return [ _('Rebuilding the mirror.'), r.rebuild + '% ' + _('done') ];
+	/* 'failed' comes only from array_state "broken" (RAID 0 with a disk gone; see luci.nas) */
+	if (r && (r.state || '').indexOf('fail') >= 0) return [ _('Needs attention.'), _('The RAID 0 array failed: a disk is missing.') ];
+	if (r && r.level == 'raid0') return [ _('All good.'), _('RAID 0: one copy of your data, keep a backup.') ];
 	if (r && r.active < r.total) return [ _('Running smoothly.'), _('One bay to fill.') ];
 	return [ _('All good.'), _('Your data is mirrored.') ];
 }
@@ -319,7 +324,7 @@ return view.extend({
 				])
 			]),
 			nas.kv(_('Temperature'), disk.temp != null ? Math.round(disk.temp) + ' °C' : (sleeping ? _('asleep') : '—')),
-			nas.kv(_('In mirror'), inRaid ? _('Yes') : _('No')),
+			nas.kv(raid && raid.level == 'raid0' ? _('In RAID 0') : _('In mirror'), inRaid ? _('Yes') : _('No')),
 			nas.kv(_('Running time'), years),
 			nas.kv(_('Serial'), E('span', { style: 'font-family:var(--nas-mono);font-size:12.5px' }, disk.serial || '—'))
 		]);

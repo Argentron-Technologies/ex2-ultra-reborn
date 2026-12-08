@@ -43,6 +43,16 @@ check_link() {
 
 check_raid() {
 	[ -r $MD/array_state ] || { alert raid_missing "RAID array is not running" "The data RAID (md1) is not running. Your shares are probably unavailable." 6; return; }
+	# RAID 0 (setup.sh data --raid0): no mirror, so no degraded/rebuild/check files. The kernel
+	# reports array_state "broken" once a member disk is gone; the data volume is then unusable.
+	if [ "$(cat $MD/level 2>/dev/null)" = raid0 ]; then
+		st=$(cat $MD/array_state 2>/dev/null)
+		case "$st" in broken|inactive|clear)
+			alert raid_failed "RAID 0 array failed: a disk is missing" \
+"A disk of the RAID 0 data volume (md1) is missing or failed (state: $st).\nRAID 0 keeps no second copy, so the data volume can't be used until that disk works again.\nDon't format or re-create anything: shut the NAS down and check the disks and their seating." 6 ;;
+		esac
+		return
+	fi
 	deg=$(cat $MD/degraded); act=$(cat $MD/sync_action); tot=$(cat $MD/raid_disks)
 	prev=$(cat $S/raid 2>/dev/null)
 	now="$deg/$act"; echo "$now" > $S/raid

@@ -127,7 +127,9 @@ function raid_info() {
 	}
 
 	// "clear" / "inactive": md1 exists but is not running (e.g. assembly failed at boot)
-	let words = (state == 'clear' || state == 'inactive') ? [ 'not running' ] : [ state ];
+	// "broken": RAID 0 with a member disk gone (it has no degraded mode)
+	let words = (state == 'clear' || state == 'inactive') ? [ 'not running' ]
+		: ((state == 'broken') ? [ 'failed' ] : [ state ]);
 	if (degraded > 0) push(words, 'degraded');
 	if (action == 'recover') push(words, 'recovering');
 	if (action == 'resync') push(words, 'resyncing');

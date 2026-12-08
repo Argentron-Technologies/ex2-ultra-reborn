@@ -67,6 +67,13 @@ changes two config files and never writes to the disks. Answer **`y`**.
 
 ![setup.sh data](images/setup-3-data.png)
 
+**RAID 0 (experimental).** If your WD disks are set up as RAID 0 (striped, no second copy),
+`data` stops and tells you so. To use that array anyway, run `./setup.sh data --raid0`
+(Windows: `.\setup.cmd data -Raid0`). It installs `kmod-md-raid0` and, like the normal step,
+only changes the two config files. With RAID 0, one failed disk means everything on the data
+volume is gone, so keep a backup. This hasn't been tried on a real WD RAID 0 array yet:
+please report how it goes ([issue #5](https://github.com/Argentron-Technologies/ex2-ultra-reborn/issues/5)).
+
 ## 5. Install the NAS software
 
 Asks for a **local name** (`nas` → `nas.local`) and a **display name** (shown in Finder and
