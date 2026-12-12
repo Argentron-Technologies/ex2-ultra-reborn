@@ -15,9 +15,16 @@ LEVELS="50 60 80 A0 C0 FF"      # stock fan: 50 ~ 2300 rpm, FF = full
 #               one step faster if >   full speed if >   may slow down when ALL are <
 #   board              64                   73                   56
 #   processor          85                   90                   80   (user: never above 100; WD used 89/99)
-#   disks              59                   64                   56   (disks in standby count as cool)
+#   disks              54                   64                   50   (disks in standby count as cool;
+#                                                                       WD used 59/64/56, ours is cooler, see below)
 # Otherwise the speed is held. Starts at the lowest level.
+# Disks: one step faster from 55 °C, the same value where the dashboard says "Too hot" and
+# nas-watch alerts (WD only reacted above 59 °C, so a disk could sit at 55-59 °C "too hot" with
+# the fan at its quietest; issue #7). Disks warm up and cool down over minutes, so for them the fan
+# steps up at most once every UP_DISK_CYCLES checks; otherwise it would reach full speed before
+# the disks had time to cool. Board and processor step up at once, like WD.
 DOWN_CYCLES=10                   # slow down one step per 5 min of everything cool (WD: one step per 300 s)
+UP_DISK_CYCLES=4                 # disks too warm: one step faster per 2 min at most
 
 log() { logger -t nas-fan "$*"; }
 
@@ -107,10 +114,27 @@ fan_action() { # prints MAX, UP, DOWN or HOLD (WD's rules, see top)
 	[ -n "$b" ] || { echo MAX; return; }   # board sensor not answering: be safe
 	dd=${d:-0}
 	if [ "$b" -gt 73 ] || [ "$s" -gt 90 ] || [ "$dd" -gt 64 ]; then echo MAX
-	elif [ "$b" -gt 64 ] || [ "$s" -gt 85 ] || [ "$dd" -gt 59 ]; then echo UP
-	elif [ "$b" -lt 56 ] && [ "$s" -lt 80 ] && [ "$dd" -lt 56 ]; then echo DOWN
+	elif [ "$b" -gt 64 ] || [ "$s" -gt 85 ]; then echo UP
+	elif [ "$dd" -gt 54 ]; then echo UPDISK
+	elif [ "$b" -lt 56 ] && [ "$s" -lt 80 ] && [ "$dd" -lt 50 ]; then echo DOWN
 	else echo HOLD
 	fi
+}
+
+# next_level <level> <action>: sets $new, the level to use now (keeps $lower and $upwait,
+# the counters for slowing down and for disk steps, between checks)
+next_level() {
+	new=$1
+	case "$2" in
+		MAX) new=FF; lower=0; upwait=0 ;;
+		UP) new=$(step "$1" 1); lower=0; upwait=0 ;;
+		UPDISK) lower=0
+		        if [ "$upwait" -le 0 ]; then new=$(step "$1" 1); upwait=$((UP_DISK_CYCLES - 1))
+		        else upwait=$((upwait - 1)); fi ;;
+		DOWN) upwait=0; lower=$((lower + 1))
+		      [ "$lower" -ge "$DOWN_CYCLES" ] && { new=$(step "$1" -1); lower=0; } ;;
+		*) lower=0; upwait=0 ;;
+	esac
 }
 
 step() { # step <level> <+1|-1> -> neighbouring level in LEVELS
@@ -135,7 +159,7 @@ trap on_term TERM INT
 
 mcu "03 01 00 00 00"   # device ready: power LED stops blinking
 set_led 11
-case "$(fan_action)" in MAX) cur=FF ;; UP) cur=60 ;; *) cur=50 ;; esac
+case "$(fan_action)" in MAX) cur=FF ;; UP|UPDISK) cur=60 ;; *) cur=50 ;; esac
 set_fan "$cur"
 log "started, fan level $cur ($(cat /tmp/nas-fan.status 2>/dev/null))"
 # show the speed soon, not after 5 min. Wait until the fan has settled at the new level: a restart
@@ -144,18 +168,12 @@ rm -f /tmp/nas-fan.rpm
 (sleep 20; save_rpm) &
 
 lower=0
+upwait=$((UP_DISK_CYCLES - 1))   # the start already chose a level for warm disks
 n=0
 while :; do
 	sleep "$INTERVAL" & wait $!   # interruptible, so the TERM trap runs at once
 	a=$(fan_action)
-	new=$cur
-	case "$a" in
-		MAX) new=FF; lower=0 ;;
-		UP) new=$(step "$cur" 1); lower=0 ;;
-		DOWN) lower=$((lower + 1))
-		      [ "$lower" -ge "$DOWN_CYCLES" ] && { new=$(step "$cur" -1); lower=0; } ;;
-		*) lower=0 ;;
-	esac
+	next_level "$cur" "$a"
 	[ "$new" != "$cur" ] && log "fan $cur -> $new ($a: $(cat /tmp/nas-fan.status 2>/dev/null))"
 	cur=$new
 	set_fan "$cur"

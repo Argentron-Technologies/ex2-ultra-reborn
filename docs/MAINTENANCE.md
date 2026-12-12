@@ -100,14 +100,19 @@ You get an e-mail when the rebuild starts and when it finishes.
 ## Fan and temperatures
 
 `nas-fan` checks every 30 seconds, using WD's own rules for this model (from WD firmware
-5.29.102):
+5.29.102), with the disks kept a little cooler than WD did:
 
 | Sensor | One step faster above | Full speed above | Slower when all below |
 |---|---|---|---|
 | Board | 64 °C | 73 °C | 56 °C |
 | Processor | 85 °C | 90 °C | 80 °C |
-| Disks (spinning only) | 59 °C | 64 °C | 56 °C |
+| Disks (spinning only) | 54 °C (at most one step per 2 minutes) | 64 °C | 50 °C |
 
+- **Disks**: the fan speeds up from 55 °C, the same point where the dashboard says *Too hot* and
+  you get an e-mail. WD waited until 59 °C, so a disk could stay at 55–59 °C with the fan at its
+  quietest. Disks warm up and cool down slowly, so for them the fan goes up one step at most
+  every 2 minutes instead of racing to full speed. Below 46 °C the dashboard says *Normal*,
+  46–54 °C *Warm*: both are fine for NAS disks.
 - The fan slows down by one step per 5 minutes while everything is cool. It goes to full
   speed during a RAID rebuild or check, or if a sensor can't be read.
 - If the fan stops, it gets a kick at full speed. If it still doesn't spin, the LED blinks

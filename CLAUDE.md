@@ -143,8 +143,11 @@ Trust them over forum posts, and over your own assumptions.
   means colder. Convert with the 188-entry table copied from WD's `up_read_daemon` (offset
   0x2070), which is `BOARD_TABLE` in `nas-fan`. Raw 66–68 ≈ 54–55 °C at idle; raw 104 =
   35 °C. Reading it as °C once caused a false "106 °C" overheat shutdown.
-- Fan rules are WD's own (`/etc/wd/BVBZ-thermal.xml`, real °C), with the CPU tightened. The
-  thresholds are at the top of `nas-fan`.
+- Fan rules are WD's own (`/etc/wd/BVBZ-thermal.xml`, real °C), with the CPU tightened and the
+  disks cooler (issue #7): one step faster from 55 °C (WD: above 59), the dashboard's "Too hot"
+  and `nas-watch`'s `disk_temp_max`, but at most one step per `UP_DISK_CYCLES` (2 min), because
+  disks heat and cool over minutes; slower only when the disks are below 50 °C (WD: 56). The
+  thresholds are at the top of `nas-fan`; `next_level` holds the stepping.
 - Without `nas-fan` running, the fan runs at full speed and the LED blinks. BusyBox has no
   `stty`, so `coreutils-stty` is required.
 
