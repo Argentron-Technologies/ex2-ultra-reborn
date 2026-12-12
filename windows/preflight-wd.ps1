@@ -102,9 +102,11 @@ if ($Backup) {
 	# identical): nanddump (as the OpenWrt wiki suggests) when the WD firmware has it, else a plain
 	# read. Stock WD firmware has no /dev/mtd6 or mtd7 (issue #3): a missing one is read through a
 	# temporary READ-ONLY device file /dev/ex2rb-mtdNro (the kernel's mtdNro, minor 2N+1, which
-	# refuses writes), removed right after. Not in /tmp: it is often mounted nodev.
+	# refuses writes), removed right after. Not in /tmp: it is often mounted nodev. That node is
+	# always read plainly: nanddump only recognises /dev/mtdN (even minor) and fails on it with
+	# mtd_get_dev_info failed (issue #7).
 	# Single-quoted here, so PowerShell doesn't expand the $ signs; no %, " or ' inside (cmd.exe).
-	$DumpOne = '(d=/dev/mtd@N@; t=/dev/ex2rb-mtd@N@ro; if [ ! -e $d ]; then v=$(cat /sys/class/mtd/mtd@N@ro/dev 2>/dev/null); [ -z $v ] && v=90:$((2*@N@+1)); rm -f $t; mknod $t c $(echo $v | cut -d: -f1) $(echo $v | cut -d: -f2) || exit 3; d=$t; fi; if command -v nanddump >/dev/null 2>&1; then nanddump -q $d; else cat $d; fi; r=$?; rm -f $t; exit $r) || exit 3'
+	$DumpOne = '(d=/dev/mtd@N@; t=/dev/ex2rb-mtd@N@ro; if [ ! -e $d ]; then v=$(cat /sys/class/mtd/mtd@N@ro/dev 2>/dev/null); [ -z $v ] && v=90:$((2*@N@+1)); rm -f $t; mknod $t c $(echo $v | cut -d: -f1) $(echo $v | cut -d: -f2) || exit 3; d=$t; fi; if [ $d != $t ] && command -v nanddump >/dev/null 2>&1; then nanddump -q $d; else cat $d; fi; r=$?; rm -f $t; exit $r) || exit 3'
 	$remote = (0..7 | ForEach-Object { $DumpOne.Replace('@N@', "$_") }) -join '; '
 	if ($env:OS -eq 'Windows_NT') {
 		# cmd.exe passes "..." through as is ($ means nothing to it)

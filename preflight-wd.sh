@@ -37,10 +37,12 @@ EXPECT_MTD='00500000 U-Boot
 # major 90, minor 2N+1, also listed in /sys/class/mtd/mtdNro/dev; mtdchar.c refuses writes on
 # odd minors). It goes in /dev because /tmp is often mounted nodev (device files can't be opened
 # there; seen on OpenWrt). nanddump (as the OpenWrt wiki suggests; it opens O_RDONLY) when the
-# firmware has it, else a plain read.
+# firmware has it, else a plain read. The temporary node is always read plainly: nanddump finds
+# the MTD device by the even minor of /dev/mtdN, so it fails on an mtdNro node with
+# "mtd_get_dev_info failed" (mtd-utils lib/libmtd.c dev_node2num; issue #7).
 # windows/preflight-wd.ps1 has the same line ($DumpOne): keep both identical. It must stay one
 # line without %, double or single quotes (it goes through cmd.exe and sh on Windows).
-DUMP_ONE='(d=/dev/mtd@N@; t=/dev/ex2rb-mtd@N@ro; if [ ! -e $d ]; then v=$(cat /sys/class/mtd/mtd@N@ro/dev 2>/dev/null); [ -z $v ] && v=90:$((2*@N@+1)); rm -f $t; mknod $t c $(echo $v | cut -d: -f1) $(echo $v | cut -d: -f2) || exit 3; d=$t; fi; if command -v nanddump >/dev/null 2>&1; then nanddump -q $d; else cat $d; fi; r=$?; rm -f $t; exit $r) || exit 3'
+DUMP_ONE='(d=/dev/mtd@N@; t=/dev/ex2rb-mtd@N@ro; if [ ! -e $d ]; then v=$(cat /sys/class/mtd/mtd@N@ro/dev 2>/dev/null); [ -z $v ] && v=90:$((2*@N@+1)); rm -f $t; mknod $t c $(echo $v | cut -d: -f1) $(echo $v | cut -d: -f2) || exit 3; d=$t; fi; if [ $d != $t ] && command -v nanddump >/dev/null 2>&1; then nanddump -q $d; else cat $d; fi; r=$?; rm -f $t; exit $r) || exit 3'
 
 echo "== connecting to $NAS"
 info=$(ssh -o ConnectTimeout=8 "$NAS" '
