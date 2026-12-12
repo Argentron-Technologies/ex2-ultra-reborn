@@ -1,6 +1,6 @@
 # Maintenance
 
-[← README](../README.md) · [Install OpenWrt](INSTALL-OPENWRT.md) · [Setup guide](SETUP-GUIDE.md) · [Windows](WINDOWS.md) · [NFS](NFS.md) · **Maintenance**
+[← README](../README.md) · [Install OpenWrt](INSTALL-OPENWRT.md) · [Setup guide](SETUP-GUIDE.md) · [Windows](WINDOWS.md) · [NFS](NFS.md) · [Phone backup](PHONE-BACKUP.md) · **Maintenance**
 
 Everyday care, upgrades, disks and troubleshooting. Commands starting with `nas#` run on the
 NAS: connect first with `ssh root@nas.local`.
@@ -41,7 +41,7 @@ On a Mac, `dns-sd -B _adisk._tcp` should list the NAS (Time Machine discovery).
 |---|---|
 | **This project** | Get the new version of the repo, then `./setup.sh update` (Windows: `.\setup.cmd update`). It only replaces scripts, dashboard and theme, never your settings. |
 | **OpenWrt** | Dashboard → **System → Attended Sysupgrade**, or `nas# owut upgrade`. It builds an image with your packages included, and everything from this project survives. Afterwards, run the health check, then `./setup.sh update` if anything is missing. |
-| **Plugins** | Nothing to do: `./setup.sh update` also refreshes the plugin helpers, and OpenWrt upgrades keep installed plugins (e.g. the NFS server and its folder list). Check with `./plugins.sh nfs status`. |
+| **Plugins** | Nothing to do: `./setup.sh update` also refreshes the plugin helpers, and OpenWrt upgrades keep installed plugins (e.g. the NFS server and its folder list). Check with `./plugins.sh nfs status` or `./plugins.sh syncthing status`. |
 
 ## Power-off and Wake-on-LAN
 
@@ -132,6 +132,10 @@ The NAS is built for a trusted home network. What protects your files:
 - **NFS is off unless you add the plugin.** NFS has no passwords: it trusts the computers
   (IP addresses) you allow on each NFS share (dashboard: NFS page). Never forward NFS ports
   (111, 2049). See [NFS](NFS.md).
+- **Phone backup connects out, if you add the plugin.** Syncthing finds phones away from home
+  through its public discovery and relay servers (end-to-end encrypted; only phones you
+  accepted can connect), and may ask a UPnP router to forward its port 22000. **Only at home**
+  on the Phone backup page switches all of that off. See [Phone backup](PHONE-BACKUP.md).
 
 What it does *not* do is lock files per user on the NAS itself. Samba writes every file as
 `root` (`force_root`), so the folder permissions on disk aren't what keeps people apart. Anyone
@@ -168,6 +172,7 @@ power cut while you add or delete a user can't leave `/etc/passwd` or `/etc/shad
 | No alert e-mails | `nas# nas-alert test`. Check `/etc/nas-alert.pass` and `logread \| grep nas-alert`. |
 | Fan stuck at full speed | `nas# cat /tmp/nas-fan.status` (RAID sync running? sensor unreadable?) and `logread \| grep nas-fan` |
 | NFS problems | See [NFS troubleshooting](NFS.md#troubleshooting): access denied, a hanging mount, a computer whose address changed, a missing NFS page. |
+| Phone backup problems | See [Phone backup troubleshooting](PHONE-BACKUP.md#troubleshooting): a phone that never shows up, slow backups away from home, a missing page. |
 | Storage offline after boot, log says "not assembling" | `nas-datamount` only retries the mirror with mdadm's own config limited to the disks (`/var/etc/mdadm.conf` with `DEVICE /dev/sd*`), never a scan of every partition, which would read the NAND flash. Run `./setup.sh data` again to restore that setting, then reboot. |
 
 <details>
@@ -186,5 +191,6 @@ power cut while you add or delete a user can't leave `/etc/passwd` or `/etc/shad
 | Names | `nas-names` | `/etc/avahi/services/nas.service` |
 | Recycle-bin cleanup | `nas-recycle-clean` | cron, Sundays 04:30; days from `nas-alert.main.recycle_days` |
 | NFS (optional plugin) | `plugins/nfs.sh`, `nas-nfs`, `view/nas/nfs.js` | `/etc/exports` (NFS shares) and `/etc/config/nas-nfs` (computers), both kept by `nas-nfs`; services `nfsd` and `rpcbind`; dashboard page NFS; idle power-off counts NFS connections |
+| Phone backup (optional plugin) | `plugins/syncthing.sh`, `nas-syncthing`, `init.d/nas-syncthing`, `view/nas/phones.js` | service `nas-syncthing` (user `syncthing`, only with `/mnt/data` mounted); keys and settings `/etc/syncthing`, database `/mnt/data/.syncthing`, log `/var/log/syncthing/`; API on `127.0.0.1:8384` only; dashboard page Phone backup |
 
 </details>

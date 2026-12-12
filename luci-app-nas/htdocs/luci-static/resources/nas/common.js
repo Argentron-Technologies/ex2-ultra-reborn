@@ -285,7 +285,9 @@ const ICONS = {
 	eject: '<path d="m18 9-6-6-6 6"/><path d="M12 3v14"/><path d="M5 21h14"/>',
 	archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
 	play: '<polygon points="6 3 20 12 6 21 6 3"/>',
-	stop: '<rect width="14" height="14" x="5" y="5" rx="2"/>'
+	stop: '<rect width="14" height="14" x="5" y="5" rx="2"/>',
+	phone: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
+	image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>'
 };
 
 const AVATAR_COLORS = [ '#3f9f82', '#4f8fc9', '#d7744f', '#c99a2e', '#c2578a', '#6f7c8f', '#5a9e5f', '#8a7356' ];
@@ -310,6 +312,10 @@ return baseclass.extend({
 	callNfsInfo: rpc.declare({ object: 'luci.nas', method: 'nfs_info' }),
 	callNfsShareSave: rpc.declare({ object: 'luci.nas', method: 'nfs_share_save', params: [ 'folder', 'old', 'create', 'access' ] }),
 	callNfsShareDelete: rpc.declare({ object: 'luci.nas', method: 'nfs_share_delete', params: [ 'folder' ] }),
+	callStInfo: rpc.declare({ object: 'luci.nas', method: 'st_info' }),
+	callStSet: rpc.declare({ object: 'luci.nas', method: 'st_set', params: [ 'enabled', 'internet' ] }),
+	callStDevice: rpc.declare({ object: 'luci.nas', method: 'st_device', params: [ 'action', 'id', 'name' ] }),
+	callStFolder: rpc.declare({ object: 'luci.nas', method: 'st_folder', params: [ 'action', 'device', 'folder', 'dir' ] }),
 	callRecycleSet: rpc.declare({ object: 'luci.nas', method: 'recycle_set', params: [ 'days', 'enabled' ] }),
 	callDiskSleepSet: rpc.declare({ object: 'luci.nas', method: 'disk_sleep_set', params: [ 'minutes' ] }),
 	callRecycleBins: rpc.declare({ object: 'luci.nas', method: 'recycle_bins' }),

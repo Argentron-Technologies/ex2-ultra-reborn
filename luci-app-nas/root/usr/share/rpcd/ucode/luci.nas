@@ -464,6 +464,28 @@ function nfs_run(args) {
 	return length(msg) ? msg : 'nas-nfs failed.';
 }
 
+/* ------------------------------------------------------------------ Syncthing (optional plugin) */
+
+/* Phones and backup folders belong to /usr/sbin/nas-syncthing, the same helper plugins.sh
+ * syncthing uses (it talks to Syncthing's API on 127.0.0.1). Without the plugin, state is
+ * 'missing' and the dashboard shows no Phone backup controls. */
+const ST = '/usr/sbin/nas-syncthing';
+
+function st_state() {
+	if (!stat(ST) || !stat('/usr/bin/syncthing')) return 'missing';
+	let s = trim(sh(`${ST} state 2>/dev/null`));
+	return length(s) ? s : 'missing';
+}
+
+/* runs nas-syncthing; returns null on success, else its message */
+function st_run(args) {
+	let out = trim(sh(`${ST} ${args} 2>&1; echo "nas-syncthing-rc=$?"`));
+	let m = match(out, /nas-syncthing-rc=([0-9]+)$/);
+	if (m && m[1] == '0') return null;
+	let msg = trim(replace(out, /nas-syncthing-rc=[0-9]+$/, ''));
+	return length(msg) ? msg : 'nas-syncthing failed.';
+}
+
 /* the folder of a share path directly in /mnt/data, or null */
 function data_folder(path) {
 	if (type(path) != 'string' || index(path, DATA + '/') != 0) return null;
@@ -521,6 +543,10 @@ function services_info() {
 	if (nfs != 'missing')
 		push(list, { id: 'nfs', name: 'NFS (Linux)', state: { running: 'running', off: 'off' }[nfs] ?? 'stopped', shared: nfs_n,
 		  text: nfs == 'running' ? (nfs_n == 1 ? '1 folder' : `${nfs_n} folders`) : null });
+	// Phone backup: only once the plugin is installed (plugins.sh syncthing install)
+	let st = st_state();
+	if (st != 'missing')
+		push(list, { id: 'syncthing', name: 'Phone backup', state: { running: 'running', off: 'off' }[st] ?? 'stopped' });
 	return list;
 }
 
@@ -1100,6 +1126,93 @@ const methods = {
 				if (err) return { error: err };
 			}
 			return { ok: true, state: nfs_state(), computers: nfs_computers() };
+		}
+	},
+
+	// Phone backup page (optional plugin): Syncthing's state, this NAS's device ID, the phones,
+	// the phones asking to connect, the folders they offer and the backup folders; plus the
+	// folders in /mnt/data (a backup can go into any of them, not into a Time Machine one)
+	st_info: {
+		call: function() {
+			let d = json(sh(`${ST} info 2>/dev/null`) || 'null');
+			if (type(d) != 'object') return { state: st_state() };
+			if (d.state != 'running') return d;
+			let smb = {}, tm = {};
+			for (let s in share_list()) {
+				let f = data_folder(s.path);
+				if (!f) continue;
+				push(smb[f] ??= [], s.name);
+				if (s.timemachine) tm[f] = true;
+			}
+			d.folders_nas = map(folder_list(), (f) => ({ name: f, smb: smb[f] ?? [], timemachine: !!tm[f] }));
+			return d;
+		}
+	},
+
+	// Syncthing on/off (enabled) and whether phones can reach it away from home (internet);
+	// arguments left out are unchanged
+	st_set: {
+		args: { enabled: false, internet: false },
+		call: function(req) {
+			let a = req.args;
+			if (st_state() == 'missing') return { error: 'The phone backup plugin is not installed.' };
+			if (a.enabled != null) {
+				if (type(a.enabled) != 'bool') return { error: 'Missing on/off value.' };
+				let err = st_run(a.enabled ? 'enable' : 'disable');
+				if (err) return { error: err };
+			}
+			if (a.internet != null) {
+				if (type(a.internet) != 'bool') return { error: 'Missing on/off value.' };
+				let err = st_run(`internet ${a.internet ? 'on' : 'off'}`);
+				if (err) return { error: err };
+			}
+			return { ok: true, state: st_state() };
+		}
+	},
+
+	// a phone: accept (pair it, with a name), decline (ignore its request) or remove (unpair;
+	// its backup folders stop, the files stay)
+	st_device: {
+		args: { action: 'action', id: 'id', name: 'name' },
+		call: function(req) {
+			let a = req.args;
+			if (st_state() != 'running') return { error: 'Syncthing is not running.' };
+			if (!(a.action in [ 'accept', 'decline', 'remove' ])) return { error: 'Unknown action.' };
+			if (type(a.id) != 'string' || !match(a.id, /^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$/)) return { error: 'That is not a Syncthing device ID.' };
+			let args = `${a.action} ${shq(a.id)}`;
+			if (a.action == 'accept') {
+				let n = trim(type(a.name) == 'string' ? a.name : '');
+				if (length(n) > 40) return { error: 'Please use a shorter name (up to 40 characters).' };
+				args += ` ${shq(n)}`;
+			}
+			let err = st_run(args);
+			return err ? { error: err } : { ok: true };
+		}
+	},
+
+	// a folder a phone offers: save (back it up into /mnt/data/<dir>) or skip (don't ask again);
+	// forget: stop backing up a folder (the files stay)
+	st_folder: {
+		args: { action: 'action', device: 'device', folder: 'folder', dir: 'dir' },
+		call: function(req) {
+			let a = req.args;
+			if (st_state() != 'running') return { error: 'Syncthing is not running.' };
+			if (type(a.folder) != 'string' || !match(a.folder, /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/))
+				return { error: "The phone's folder ID can't be used here. Give it a simpler ID in the phone app (letters, digits, - and _)." };
+			let dev_ok = type(a.device) == 'string' && match(a.device, /^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$/);
+			let err;
+			if (a.action == 'save') {
+				if (!dev_ok) return { error: 'Unknown phone.' };
+				if (type(a.dir) != 'string' || !length(a.dir)) return { error: 'Please choose a folder.' };
+				err = st_run(`save ${shq(a.device)} ${shq(a.folder)} ${shq(a.dir)}`);
+			} else if (a.action == 'skip') {
+				if (!dev_ok) return { error: 'Unknown phone.' };
+				err = st_run(`skip ${shq(a.device)} ${shq(a.folder)}`);
+			} else if (a.action == 'forget')
+				err = st_run(`forget ${shq(a.folder)}`);
+			else
+				return { error: 'Unknown action.' };
+			return err ? { error: err } : { ok: true };
 		}
 	},
 

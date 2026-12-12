@@ -1,0 +1,378 @@
+#!/usr/bin/ucode
+// nas-syncthing: phone backup with Syncthing (optional plugin: ./plugins.sh syncthing install).
+// Used by plugins.sh syncthing and by the dashboard's "Phone backup" page, so both always
+// agree. Written in ucode (not sh) because it reads and writes Syncthing's JSON API.
+//
+// Syncthing runs as /etc/init.d/nas-syncthing (keys and settings in /etc/syncthing, database
+// in /mnt/data/.syncthing, API only on 127.0.0.1:8384). This talks to that API with the key
+// from /etc/syncthing/config.xml, through uclient-fetch (GET and PUT; it has no PATCH, so
+// settings are read, changed and written back whole).
+//
+//   nas-syncthing state                    running | off | stopped | nodata | missing
+//   nas-syncthing info                     everything the dashboard shows, as JSON
+//   nas-syncthing id                       this NAS's Syncthing device ID
+//   nas-syncthing status                   the same for people
+//   nas-syncthing accept <device> [name]   pair a phone that asked to connect
+//   nas-syncthing decline <device>         ignore a device that asked to connect
+//   nas-syncthing remove <device>          unpair a phone; its backup folders stop syncing,
+//                                          the files stay
+//   nas-syncthing save <device> <folder-id> <dir>
+//                                          back up a folder the phone offers into /mnt/data/<dir>
+//                                          (e.g. "Phone Backup/Pixel 8/Camera")
+//   nas-syncthing suggest <device> <folder-id>  the default backup folder for it
+//   nas-syncthing skip <device> <folder-id>  don't back up a folder the phone offers
+//   nas-syncthing forget <folder-id>       stop backing up a folder; the files stay
+//   nas-syncthing internet on|off          reachable from anywhere (on) or only at home (off)
+//   nas-syncthing enable | disable         switch Syncthing on or off; phones and folders stay
+//   nas-syncthing setup                    this project's settings (install and enable run it)
+//
+// Backup folders are "receive only" and ignore deletes: photos deleted on the phone (to free
+// space) stay on the NAS, and nothing on the NAS is ever sent back to the phone. They are
+// never rescanned on a timer (rescanIntervalS 0, no file watcher), so Syncthing doesn't keep
+// the disks awake: they spin up only when a phone sends something.
+'use strict';
+
+import { popen, readfile, stat, lstat, mkdir, chmod, chown } from 'fs';
+import { cursor } from 'uci';
+
+const DATA = '/mnt/data';
+const CONF = '/etc/syncthing/config.xml';
+const INIT = '/etc/init.d/nas-syncthing';
+const BIN = '/usr/bin/syncthing';
+const API = 'http://127.0.0.1:8384/rest';
+
+function out(s) { print(s, '\n'); }
+function fail(msg) { warn(msg, '\n'); exit(1); }
+
+function shq(s) { return "'" + replace(s, "'", "'\\''") + "'"; }
+
+function sh(cmd) {
+	let p = popen(cmd, 'r');
+	if (!p) return '';
+	let o = p.read('all') ?? '';
+	p.close();
+	return o;
+}
+
+function apikey() {
+	let m = match(readfile(CONF) ?? '', /<apikey>([^<]+)<\/apikey>/);
+	return m ? m[1] : null;
+}
+
+/* one API call; the parsed answer, true for an empty answer, null when it failed */
+function api(method, path, body) {
+	let key = apikey();
+	if (!key) return null;
+	let cmd = `uclient-fetch -q -T 15 -O - --header=${shq('X-API-Key: ' + key)}`;
+	if (method != 'GET') cmd += ` --method=${method}`;
+	if (body != null) cmd += ` --body-data=${shq(sprintf('%J', body))}`;
+	let o = sh(`${cmd} ${shq(API + path)} 2>/dev/null; echo "<rc=$?>"`);
+	let m = match(o, /<rc=([0-9]+)>\s*$/);
+	if (!m || m[1] != '0') return null;
+	o = trim(replace(o, /<rc=[0-9]+>\s*$/, ''));
+	return length(o) ? json(o) : true;
+}
+
+function need(v, what) {
+	if (v == null) fail(`Syncthing didn't answer (${what}). Is it running? Check: logread | grep -i syncthing`);
+	return v;
+}
+
+function installed() { return !!(stat(BIN) && stat(INIT)); }
+function enabled() { return system(`${INIT} enabled`) == 0; }
+function mounted() { return index(readfile('/proc/mounts') ?? '', ` ${DATA} `) >= 0; }
+
+function state() {
+	if (!installed()) return 'missing';
+	if (!enabled()) return 'off';
+	if (!mounted()) return 'nodata';
+	return api('GET', '/system/ping') ? 'running' : 'stopped';
+}
+
+/* waits up to ~40 s for the API after a start (the first start makes the keys) */
+function wait_api() {
+	for (let i = 0; i < 40; i++) {
+		if (api('GET', '/system/ping')) return true;
+		system('sleep 1');
+	}
+	return false;
+}
+
+/* Syncthing device IDs: 8 groups of 7 base32 characters */
+function valid_device(id) {
+	return type(id) == 'string' && !!match(id, /^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$/);
+}
+
+/* folder IDs the phone apps make, e.g. "abcd-1234" or "pixel_8_xyz-photos" */
+function valid_folder_id(id) {
+	return type(id) == 'string' && !!match(id, /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
+}
+
+/* the same rule as folder names on the dashboard (valid_folder_name in luci.nas) */
+function valid_name(n) {
+	return type(n) == 'string' && !!match(n, /^[A-Za-z0-9][A-Za-z0-9_. -]{0,63}$/) && index(n, '..') < 0;
+}
+
+/* a folder in /mnt/data, up to 3 levels ("Phone Backup/Pixel 8/Camera"), not a Time Machine
+ * folder and not hidden; returns the path parts or null */
+function backup_dir(dir) {
+	if (type(dir) != 'string') return null;
+	let parts = split(dir, '/');
+	if (length(parts) < 1 || length(parts) > 3) return null;
+	for (let p in parts) if (!valid_name(p)) return null;
+	let tm = false, c = cursor();
+	c.foreach('samba4', 'sambashare', (s) => {
+		if (s.timemachine == '1' && s.path == `${DATA}/${parts[0]}`) tm = true;
+	});
+	return tm ? null : parts;
+}
+
+function hostname() {
+	let c = cursor(), n = null;
+	c.foreach('system', 'system', (s) => { n ??= s.hostname; });
+	return n ?? 'NAS';
+}
+
+function config() { return need(api('GET', '/config'), 'settings'); }
+
+function put_config(cfg) {
+	need(api('PUT', '/config', cfg), 'saving the settings');
+}
+
+/* ---------------------------------------------------------------- commands */
+
+function cmd_setup() {
+	need(wait_api() || null, 'start');
+	let o = need(api('GET', '/config/options'), 'options');
+	o.urAccepted = -1;               // no usage reports, and no question about them
+	o.crashReportingEnabled = false;
+	o.autoUpgradeIntervalH = 0;      // updates come with OpenWrt's package
+	o.startBrowser = false;
+	need(api('PUT', '/config/options', o), 'options');
+	let d = need(api('GET', '/system/status'), 'status');
+	let me = need(api('GET', `/config/devices/${d.myID}`), 'this device');
+	me.name = hostname();            // the name phones see for the NAS
+	need(api('PUT', `/config/devices/${d.myID}`, me), 'this device');
+}
+
+function cmd_enable() {
+	if (!installed()) fail('Syncthing isn\'t installed (./plugins.sh syncthing install).');
+	if (!mounted()) fail('The data volume isn\'t mounted, so Syncthing can\'t start (its database lives there).');
+	system(`${INIT} enable && ${INIT} start`);
+	cmd_setup();
+}
+
+function cmd_disable() {
+	if (!installed()) fail('Syncthing isn\'t installed.');
+	system(`${INIT} stop; ${INIT} disable`);
+}
+
+function phone_folders(cfg, dev) {
+	let mine = [];
+	for (let f in cfg.folders ?? [])
+		for (let d in f.devices ?? [])
+			if (d.deviceID == dev) push(mine, f);
+	return mine;
+}
+
+function cmd_accept(dev, name) {
+	if (!valid_device(dev)) fail('That is not a Syncthing device ID.');
+	let pending = need(api('GET', '/cluster/pending/devices'), 'pending devices');
+	name = trim(name ?? '') || pending[dev]?.name || 'Phone';
+	if (length(name) > 40 || match(name, /[[:cntrl:]]/)) fail('Please use a shorter name.');
+	need(api('PUT', `/config/devices/${dev}`, { deviceID: dev, name: name, addresses: [ 'dynamic' ] }), 'adding the phone');
+}
+
+function cmd_decline(dev) {
+	if (!valid_device(dev)) fail('That is not a Syncthing device ID.');
+	let cfg = config();
+	let pending = need(api('GET', '/cluster/pending/devices'), 'pending devices');
+	cfg.remoteIgnoredDevices = filter(cfg.remoteIgnoredDevices ?? [], (d) => d.deviceID != dev);
+	push(cfg.remoteIgnoredDevices, { deviceID: dev, name: pending[dev]?.name ?? '', address: pending[dev]?.address ?? '',
+		time: pending[dev]?.time ?? '' });
+	put_config(cfg);
+}
+
+function cmd_remove(dev) {
+	if (!valid_device(dev)) fail('That is not a Syncthing device ID.');
+	let cfg = config();
+	let me = need(api('GET', '/system/status'), 'status').myID;
+	if (dev == me) fail('That is the NAS itself.');
+	/* its backup folders end too (only shared with that phone); the files stay on the disk */
+	cfg.folders = filter(cfg.folders ?? [], (f) => !length(filter(f.devices ?? [], (d) => d.deviceID == dev)) ||
+		length(filter(f.devices ?? [], (d) => d.deviceID != dev && d.deviceID != me)) > 0);
+	for (let f in cfg.folders)
+		f.devices = filter(f.devices ?? [], (d) => d.deviceID != dev);
+	cfg.devices = filter(cfg.devices ?? [], (d) => d.deviceID != dev);
+	put_config(cfg);
+}
+
+function cmd_save(dev, fid, dir) {
+	if (!valid_device(dev)) fail('That is not a Syncthing device ID.');
+	if (!valid_folder_id(fid)) fail(`The phone's folder ID "${fid}" can't be used. Give the folder a simpler ID in the phone app (letters, digits, - and _).`);
+	let parts = backup_dir(dir);
+	if (!parts) fail('Please choose a folder on the NAS disk: names with letters, digits, spaces and . _ -, up to 3 levels, not a Time Machine folder.');
+	if (!mounted()) fail('The data volume isn\'t mounted.');
+	let cfg = config();
+	if (!length(filter(cfg.devices ?? [], (d) => d.deviceID == dev))) fail('Pair the phone first.');
+
+	let existing = filter(cfg.folders ?? [], (f) => f.id == fid)[0];
+	let path = DATA + '/' + join('/', parts);
+	if (existing && existing.path != path)
+		fail(`This folder is already backed up to ${existing.path}. Stop that backup first to move it.`);
+
+	/* the folders up to the backup folder belong to root, like every share folder; the backup
+	 * folder itself to Syncthing's user, which writes the files (readable by everyone, so SMB
+	 * shares show them) */
+	let p = DATA;
+	for (let i = 0; i < length(parts); i++) {
+		p += '/' + parts[i];
+		let st = lstat(p);
+		if (st && st.type != 'directory') fail(`${p} exists and is not a folder.`);
+		if (!st) {
+			if (!mkdir(p, 0o755)) fail(`Could not create ${p}.`);
+			chmod(p, 0o755);
+		}
+	}
+	let pw = match(readfile('/etc/passwd') ?? '', /\nsyncthing:[^:]*:([0-9]+):([0-9]+):/);
+	if (!pw) fail('The syncthing user is missing (reinstall: ./plugins.sh syncthing install).');
+	chown(path, +pw[1], +pw[2]);
+
+	let offer = need(api('GET', '/cluster/pending/folders'), 'offered folders')[fid]?.offeredBy?.[dev];
+	let f = existing ?? {
+		id: fid,
+		label: offer?.label || fid,
+		path: path,
+		type: 'receiveonly',
+		rescanIntervalS: 0,
+		fsWatcherEnabled: false,
+		ignorePerms: true,
+		ignoreDelete: true,
+		devices: []
+	};
+	if (!length(filter(f.devices, (d) => d.deviceID == dev))) push(f.devices, { deviceID: dev });
+	need(api('PUT', `/config/folders/${fid}`, f), 'adding the backup folder');
+}
+
+function cmd_skip(dev, fid) {
+	if (!valid_device(dev)) fail('That is not a Syncthing device ID.');
+	if (!valid_folder_id(fid)) fail('Unknown folder.');
+	let d = need(api('GET', `/config/devices/${dev}`), 'the phone');
+	let offer = need(api('GET', '/cluster/pending/folders'), 'offered folders')[fid]?.offeredBy?.[dev];
+	d.ignoredFolders = filter(d.ignoredFolders ?? [], (x) => x.id != fid);
+	push(d.ignoredFolders, { id: fid, label: offer?.label ?? '', time: offer?.time ?? '' });
+	need(api('PUT', `/config/devices/${dev}`, d), 'saving');
+}
+
+function cmd_forget(fid) {
+	if (!valid_folder_id(fid)) fail('Unknown folder.');
+	let cfg = config();
+	if (!length(filter(cfg.folders ?? [], (f) => f.id == fid))) fail('That folder isn\'t backed up.');
+	need(api('DELETE', `/config/folders/${fid}`), 'removing the folder');
+}
+
+function cmd_internet(on) {
+	if (!(on in [ 'on', 'off' ])) fail('Use: nas-syncthing internet on|off');
+	let o = need(api('GET', '/config/options'), 'options');
+	/* off: only phones on the home network find the NAS (local discovery stays on) */
+	o.globalAnnounceEnabled = o.relaysEnabled = o.natEnabled = (on == 'on');
+	need(api('PUT', '/config/options', o), 'options');
+}
+
+function info() {
+	let st = state();
+	if (st != 'running') return { state: st };
+	let status = api('GET', '/system/status') ?? {};
+	let cfg = api('GET', '/config') ?? {};
+	let conns = api('GET', '/system/connections')?.connections ?? {};
+	let stats = api('GET', '/stats/device') ?? {};
+	let fstats = api('GET', '/stats/folder') ?? {};
+	let me = status.myID;
+	let o = cfg.options ?? {};
+
+	let phones = [];
+	for (let d in cfg.devices ?? []) {
+		if (d.deviceID == me) continue;
+		let c = conns[d.deviceID] ?? {};
+		push(phones, { id: d.deviceID, name: d.name || substr(d.deviceID, 0, 7), connected: !!c.connected,
+			address: c.connected ? c.address : null, relay: c.connected && index(c.type ?? '', 'relay') >= 0,
+			lastSeen: stats[d.deviceID]?.lastSeen, paused: !!d.paused });
+	}
+	let folders = [];
+	for (let f in cfg.folders ?? []) {
+		let s = api('GET', `/db/status?folder=${f.id}`) ?? {};
+		let dev = filter(f.devices ?? [], (d) => d.deviceID != me)[0]?.deviceID;
+		push(folders, { id: f.id, label: f.label || f.id, path: f.path, device: dev, paused: !!f.paused,
+			state: s.state, error: s.error || null, files: s.localFiles, bytes: s.localBytes,
+			needFiles: s.needFiles, needBytes: s.needBytes, pullErrors: s.pullErrors,
+			lastFile: fstats[f.id]?.lastFile?.filename ? fstats[f.id].lastFile : null });
+	}
+	let pending = [];
+	for (let id, p in api('GET', '/cluster/pending/devices') ?? {})
+		push(pending, { id: id, name: p.name, address: p.address, time: p.time });
+	let offers = [];
+	for (let fid, f in api('GET', '/cluster/pending/folders') ?? {})
+		for (let dev, x in f.offeredBy ?? {})
+			push(offers, { device: dev, folder: fid, label: x.label || fid, time: x.time });
+
+	return { state: st, id: me, name: hostname(), internet: !!o.globalAnnounceEnabled || !!o.relaysEnabled,
+		phones: phones, pending: pending, offers: offers, folders: folders, base: DATA };
+}
+
+/* a folder name from a phone or folder name: characters folder names can't have become spaces */
+function clean(s, fallback) {
+	s = replace(s ?? '', /[^A-Za-z0-9_. -]+/g, ' ');
+	s = trim(replace(replace(s, /  +/g, ' '), /^[ ._-]+/, ''));
+	s = trim(substr(s, 0, 40));
+	return valid_name(s) ? s : fallback;
+}
+
+/* where a folder the phone offers goes by default: "Phone Backup/<phone>/<folder>" */
+function cmd_suggest(dev, fid) {
+	let d = info();
+	let phone = filter(d.phones ?? [], (p) => p.id == dev)[0];
+	let offer = filter(d.offers ?? [], (f) => f.device == dev && f.folder == fid)[0];
+	out(`Phone Backup/${clean(phone?.name, 'Phone')}/${clean(offer?.label ?? fid, 'Photos')}`);
+}
+
+function cmd_status() {
+	let d = info();
+	let words = { missing: 'not installed', off: 'switched off', nodata: 'not running: the data volume isn\'t mounted',
+		stopped: 'switched on, but not running (logread | grep -i syncthing)', running: 'running' };
+	out(`Syncthing: ${words[d.state]}`);
+	if (d.state != 'running') return;
+	out(`NAS device ID: ${d.id}`);
+	out(`Reachable: ${d.internet ? 'from anywhere (Syncthing\'s discovery and relay servers)' : 'only on the home network'}`);
+	out('Phones:');
+	if (!length(d.phones)) out('  none yet');
+	for (let p in d.phones)
+		out(`  ${p.name}  ${p.connected ? 'connected' : 'not connected'}${p.lastSeen && !p.connected ? ', last seen ' + p.lastSeen : ''}  (${p.id})`);
+	out('Backup folders:');
+	if (!length(d.folders)) out('  none yet');
+	for (let f in d.folders)
+		out(`  ${f.label} -> ${f.path}  ${f.files ?? 0} files, ${f.state ?? '?'}${f.needFiles ? `, ${f.needFiles} still to come` : ''}`);
+	for (let p in d.pending) out(`Asking to connect: ${p.name} (${p.id}) from ${p.address}`);
+	for (let f in d.offers) out(`Offered: folder "${f.label}" (${f.folder}) by ${f.device}`);
+}
+
+let a = ARGV;
+let cmd = a[0];
+switch (cmd) {
+case 'state':    out(state()); break;
+case 'info':     out(sprintf('%J', info())); break;
+case 'status':   cmd_status(); break;
+case 'id':       out(need(api('GET', '/system/status'), 'status').myID); break;
+case 'setup':    cmd_setup(); break;
+case 'enable':   cmd_enable(); break;
+case 'disable':  cmd_disable(); break;
+case 'accept':   cmd_accept(a[1], a[2]); break;
+case 'decline':  cmd_decline(a[1]); break;
+case 'remove':   cmd_remove(a[1]); break;
+case 'save':     cmd_save(a[1], a[2], a[3]); break;
+case 'skip':     cmd_skip(a[1], a[2]); break;
+case 'forget':   cmd_forget(a[1]); break;
+case 'suggest':  cmd_suggest(a[1], a[2]); break;
+case 'internet': cmd_internet(a[1]); break;
+default:
+	fail('Use: nas-syncthing state|info|status|id|setup|enable|disable|accept|decline|remove|save|suggest|skip|forget|internet');
+}

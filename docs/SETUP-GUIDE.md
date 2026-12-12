@@ -1,6 +1,6 @@
 # Setup guide
 
-[← README](../README.md) · [Install OpenWrt](INSTALL-OPENWRT.md) · **Setup guide** · [Windows](WINDOWS.md) · [NFS](NFS.md) · [Maintenance](MAINTENANCE.md)
+[← README](../README.md) · [Install OpenWrt](INSTALL-OPENWRT.md) · **Setup guide** · [Windows](WINDOWS.md) · [NFS](NFS.md) · [Phone backup](PHONE-BACKUP.md) · [Maintenance](MAINTENANCE.md)
 
 Turn a freshly flashed EX2 Ultra into a working NAS in about 15 minutes. Your WD data mirror
 is reused as is: nothing is formatted.
@@ -167,6 +167,7 @@ can remove it again. List them, or show what one does:
 | Plugin | What it adds | Guide |
 |---|---|---|
 | **NFS** | NFS shares for Linux computers (and Macs), with their own **NFS** page on the dashboard: choose per share which computers may connect | **[NFS →](NFS.md)** |
+| **Phone backup** | Photos and videos from Android phones and iPhones, copied to the NAS by Syncthing, at home or away. Its **Phone backup** page pairs a phone by QR code | **[Phone backup →](PHONE-BACKUP.md)** |
 
 **Done.** For day-to-day care, upgrades and troubleshooting, see
 **[Maintenance →](MAINTENANCE.md)**

@@ -35,8 +35,8 @@ installer. **Your existing data stays where it is.** WD's RAID 1 mirror is reuse
 | **E-mail alerts** | Degraded RAID, failing or hot disk, full storage, stopped fan, unexpected restart |
 | **Power** | Real power-off, Wake-on-LAN, optional idle power-off, overheat shutdown |
 | **USB** | Drives are shared automatically; one-click copy or sync of folders to cold storage |
-| **Private by default** | No cloud, no public IPv6, nothing exposed to the internet |
-| **Optional plugins** | Extras you add only if you want them: [NFS shares](docs/NFS.md) for Linux computers, with their own dashboard page and per-computer access |
+| **Private by default** | No cloud, no public IPv6, nothing exposed to the internet (the optional phone backup reaches out through Syncthing's servers, end-to-end encrypted) |
+| **Optional plugins** | Extras you add only if you want them, each with its own dashboard page: [NFS shares](docs/NFS.md) for Linux computers, and [phone backup](docs/PHONE-BACKUP.md) of photos and videos from Android and iPhone with Syncthing |
 
 ## Supported hardware
 
@@ -73,6 +73,7 @@ ssh-copy-id $NAS
 ssh $NAS reboot
 ./setup.sh alerts       # optional: e-mail alerts (Gmail works, port 587)
 ./plugins.sh nfs install # optional: NFS shares for Linux computers
+./plugins.sh syncthing install # optional: phone photo backup
 ```
 
 Plugins are extras that `setup.sh` never installs: `./plugins.sh` lists them (Windows:
@@ -90,6 +91,7 @@ The [setup guide](docs/SETUP-GUIDE.md) walks through every step with screenshots
 | [Setup guide](docs/SETUP-GUIDE.md) | `setup.sh` step by step, dashboard tour, connecting clients |
 | [Windows](docs/WINDOWS.md) | The PowerShell / Command Prompt scripts, using the NAS from File Explorer |
 | [NFS](docs/NFS.md) | Optional plugin: NFS shares for Linux computers, the NFS page, computers and access, mounting |
+| [Phone backup](docs/PHONE-BACKUP.md) | Optional plugin: photo and video backup from phones with Syncthing, pairing by QR code, at home or away |
 | [Maintenance](docs/MAINTENANCE.md) | Health checks, upgrades, disks and RAID, fan, troubleshooting |
 | [Blog post](https://argentrontech.com/blog/install-openwrt-wd-my-cloud-ex2-ultra) | The whole journey for beginners: exact OpenWrt version, flashing, setup, e-mail alerts |
 | [CLAUDE.md](CLAUDE.md) | Hardware notes, rules and how to add features (for contributors and AI assistants) |
@@ -99,7 +101,7 @@ The [setup guide](docs/SETUP-GUIDE.md) walks through every step with screenshots
 ```
 preflight-wd.sh      model check + flash backup, before flashing   (Windows: preflight-wd.cmd)
 setup.sh             installer and updater, after flashing         (Windows: setup.cmd)
-plugins.sh           optional plugins, e.g. NFS                    (Windows: plugins.cmd)
+plugins.sh           optional plugins: NFS, phone backup            (Windows: plugins.cmd)
 plugins/             one file per plugin
 luci-app-nas/        dashboard pages and their backend
 luci-theme-nasos/    "NAS OS" theme (based on LuCI Bootstrap)
@@ -124,8 +126,8 @@ Updates: edit, then `./setup.sh update` (Windows: `.\setup.cmd update`). OpenWrt
   the files aren't locked per user. Don't expose it to the internet. See
   [Security](docs/MAINTENANCE.md#security).
 
-Tested on OpenWrt 25.12.5 and 25.12.6. The NFS plugin is new and so far tested in a virtual
-machine only. Found a problem?
+Tested on OpenWrt 25.12.5 and 25.12.6. The NFS and phone backup plugins are new and so far tested
+in a virtual machine only. Found a problem?
 [Open an issue](https://github.com/Argentron-Technologies/ex2-ultra-reborn/issues).
 
 ## License

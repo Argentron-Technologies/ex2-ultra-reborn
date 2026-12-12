@@ -1,0 +1,47 @@
+#!/bin/sh /etc/rc.common
+# Syncthing for phone backups (optional plugin: ./plugins.sh syncthing install).
+# Used instead of the package's own /etc/init.d/syncthing, which stays off
+# (syncthing.syncthing.enabled=0), because this one:
+# - starts only when the data volume is mounted: its database lives on the disks
+#   (/mnt/data/.syncthing), and on a missing volume it would fill the flash instead;
+# - keeps the keys and settings on the flash (/etc/syncthing, kept across upgrades by
+#   the package), so phones stay paired even when the disks are replaced;
+# - serves Syncthing's own web interface and API only on the NAS itself (127.0.0.1):
+#   the dashboard's "Phone backup" page and /usr/sbin/nas-syncthing use it.
+# Runs as the package's user "syncthing" at the lowest CPU priority, so file sharing
+# stays fast while photos come in.
+
+START=95
+STOP=10
+USE_PROCD=1
+
+PROG=/usr/bin/syncthing
+CONF=/etc/syncthing
+DB=/mnt/data/.syncthing
+
+start_service() {
+	[ -x $PROG ] || return 0
+	if ! grep -q ' /mnt/data ' /proc/mounts; then
+		logger -t nas-syncthing "the data volume isn't mounted: Syncthing not started"
+		return 0
+	fi
+	mkdir -p $CONF $DB /var/log/syncthing
+	chown syncthing:syncthing $CONF $DB /var/log/syncthing
+	chmod 700 $CONF $DB
+
+	procd_open_instance
+	# --db-maintenance-interval: Syncthing tidies its database every 8 h by default, which
+	# would keep waking the disks; once a week is plenty for a backup target
+	procd_set_param command $PROG serve --config=$CONF --data=$DB \
+		--gui-address=http://127.0.0.1:8384 --no-browser --no-port-probing --no-restart \
+		--db-maintenance-interval=168h \
+		--log-file=/var/log/syncthing/syncthing.log --log-max-old-files=1 --log-max-size=1048576
+	# no "Default Folder" in the syncthing user's home; a soft memory limit leaves room for Samba
+	procd_set_param env STNODEFAULTFOLDER=1 GOMEMLIMIT=256MiB
+	procd_set_param user syncthing
+	procd_set_param group syncthing
+	procd_set_param nice 19
+	procd_set_param term_timeout 15
+	procd_set_param respawn
+	procd_close_instance
+}

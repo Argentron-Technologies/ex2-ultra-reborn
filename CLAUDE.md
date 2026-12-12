@@ -13,7 +13,7 @@ Wake-on-LAN.
 |---|---|---|
 | `preflight-wd.sh` | model check + flash backup, read-only | PC → NAS on **WD firmware** (user `sshd`) |
 | `setup.sh` | installer: `check`, `packages`, `data`, `install`, `alerts`, `update` | PC → NAS on **OpenWrt** (user `root`) |
-| `plugins.sh`, `plugins/*.sh` | optional extras (NFS), never installed by `setup.sh` | PC → NAS on **OpenWrt** (user `root`) |
+| `plugins.sh`, `plugins/*.sh` | optional extras (NFS, phone backup), never installed by `setup.sh` | PC → NAS on **OpenWrt** (user `root`) |
 | `nas-system/root/` | shell scripts and init files, same paths as on the NAS (`/`) | NAS (BusyBox ash) |
 | `luci-app-nas/` | dashboard: JS views in `htdocs/`, ucode rpcd backend `luci.nas` | NAS (`/www`, `/usr/share/rpcd`) |
 | `luci-theme-nasos/` | theme on top of LuCI Bootstrap (Apache 2.0) | NAS |
@@ -102,8 +102,9 @@ mirror. Do not break these rules, even if asked to "just try something":
 
 ## Testing changes
 
-- Syntax: `sh -n setup.sh plugins.sh plugins/*.sh preflight-wd.sh nas-system/root/usr/sbin/* nas-system/root/etc/init.d/*`
-  and `node --check` for the JS views.
+- Syntax: `sh -n setup.sh plugins.sh plugins/*.sh preflight-wd.sh nas-system/root/etc/init.d/*` and every
+  `nas-system/root/usr/sbin/*` except `nas-syncthing` (ucode: on the NAS, `ucode -c -o /tmp/x.uc FILE`,
+  like `luci.nas`), and `node --check` for the JS views.
 - On a real NAS: `./setup.sh check` (read-only), then `./setup.sh update` for code-only
   changes.
 - Without hardware: an OpenWrt x86-64 VM in QEMU with two virtual disks laid out like WD's
@@ -242,12 +243,55 @@ Trust them over forum posts, and over your own assumptions.
 - Docs: `docs/NFS.md` (screenshots `docs/images/nfs-*.png`, taken on the test VM with example
   computers).
 
+**Phone backup** is an optional plugin (`plugins/syncthing.sh`, issue #6), never part of `setup.sh`:
+- Package `syncthing` 2.1.7 (OpenWrt 25.12.6 feed): the binary is 31.7 MB on `arm_cortex-a9_vfpv3-d16`
+  (12.9 MB apk; UBIFS compresses it). `install` refuses with less than 35 MB free on `/overlay` (df
+  counts uncompressed). There is no `luci-app-syncthing` in 25.12; the QR code uses `luci-lib-uqr`
+  (also pulled in by `luci-mod-network`; `install` adds it explicitly).
+- The package's own `/etc/init.d/syncthing` stays off (`syncthing.syncthing.enabled=0`).
+  `/etc/init.d/nas-syncthing` (S95/K10) runs `syncthing serve --config=/etc/syncthing
+  --data=/mnt/data/.syncthing` as the package's user `syncthing` (uid 499), nice 19,
+  `GOMEMLIMIT=256MiB`, `STNODEFAULTFOLDER=1`, GUI/API only on `127.0.0.1:8384`, log in
+  `/var/log/syncthing/` (that user can't write `/var/log`), `--db-maintenance-interval=168h`
+  (default 8h). **It starts only when `/mnt/data` is a mount**: otherwise the database would go to
+  the flash. Keys stay on the flash (`/etc/syncthing` is a package conffile, kept on upgrade), so
+  phones stay paired with new disks. `uninstall` deletes keys and database: a reinstall has a new
+  device ID.
+- **One owner: `/usr/sbin/nas-syncthing`**, written in **ucode** (`#!/usr/bin/ucode`) because it
+  reads and writes Syncthing's JSON API. It calls the API with `uclient-fetch` and the key from
+  `config.xml`. uclient-fetch has **no PATCH** ("Failed to send request"): read an object, change
+  it and PUT it back whole. `plugins/syncthing.sh` and the dashboard only call it. `setup.sh`
+  installs it and the init script always; without the binary `state` is `missing`. ucode regex
+  literals can't contain `\x00` (syntax error): use `[[:cntrl:]]`.
+- Backup folders: `type receiveonly`, `ignoreDelete true` (photos deleted on the phone stay),
+  `rescanIntervalS 0`, `fsWatcherEnabled false` (no timed scans that wake the disks),
+  `ignorePerms true`. The folders up to it belong to root, the backup folder itself to `syncthing`
+  (files 0644, so SMB shows them). Up to 3 levels under `/mnt/data`, never in a Time Machine folder.
+  Device IDs `^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$`; folder IDs `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+- Pairing: the phone adds the NAS (QR = the plain device ID) and shows up as a pending device;
+  **Accept** adds it, **Decline** puts it in `remoteIgnoredDevices`. Folders the phone shares show
+  up as pending folders (only once the device is accepted); **Skip** adds them to the device's
+  `ignoredFolders`. "Internet" = `globalAnnounceEnabled`, `relaysEnabled`, `natEnabled` together;
+  local discovery stays on.
+- Tested in the VM with a second Syncthing (macOS) as the phone: pairing, one-way backup with
+  checksums, deletes ignored, reboot, uninstall/install, no start without `/mnt/data`. Idle disk
+  use: a connected phone with nothing new wrote nothing to the database, settings or backup folder
+  in 40 minutes (measured with the same settings on macOS, because the VM's clock crawls), and no
+  md1 reads or writes in the VM's shorter run; the weekly database maintenance does write. Not yet
+  tried with the phone apps or on an EX2 Ultra.
+- Dashboard: `view/nas/phones.js` (menu `admin/nas/phones`, shown when `/usr/bin/syncthing` is
+  executable), polling `st_info` every 5 s so requests show up while the user pairs. Backend
+  `luci.nas`: `st_info`, `st_set` (`enabled`, `internet`), `st_device` (`accept`/`decline`/`remove`,
+  `id`, `name`), `st_folder` (`save`/`skip`/`forget`, `device`, `folder`, `dir`).
+- Docs: `docs/PHONE-BACKUP.md` (screenshots `docs/images/phone-backup-*.png`, from the test VM).
+
 **Deliberately out of scope** (tried, then removed at the owner's request; don't re-add
 without being asked)
 - Media servers:
   - OwnTone: the Mac Music app fetched artwork per song, ~11 minutes per open.
   - MiniDLNA: its WMA tag reader crashes on some files and aborts the scan.
-- Cloud access, extra apps, Docker.
+- Cloud access, extra apps, Docker. (Phone backup with Syncthing is the exception, added at the
+  owner's request as an optional plugin.)
 
 The goal is file sharing plus Time Machine, kept simple.
 

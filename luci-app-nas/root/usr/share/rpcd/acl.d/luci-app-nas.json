@@ -11,7 +11,8 @@
 					"cold_status",
 					"cold_deletes",
 					"recycle_bins",
-					"nfs_info"
+					"nfs_info",
+					"st_info"
 				]
 			},
 			"uci": [
@@ -35,6 +36,9 @@
 					"nfs_set",
 					"nfs_share_save",
 					"nfs_share_delete",
+					"st_set",
+					"st_device",
+					"st_folder",
 					"wol_set",
 					"recycle_set",
 					"disk_sleep_set",

@@ -43,5 +43,16 @@
 		"depends": {
 			"fs": { "/etc/init.d/nfsd": "executable" }
 		}
+	},
+	"admin/nas/phones": {
+		"title": "Phone backup",
+		"order": 36,
+		"action": {
+			"type": "view",
+			"path": "nas/phones"
+		},
+		"depends": {
+			"fs": { "/usr/bin/syncthing": "executable" }
+		}
 	}
 }

@@ -1,6 +1,6 @@
 # NFS
 
-[← README](../README.md) · [Install OpenWrt](INSTALL-OPENWRT.md) · [Setup guide](SETUP-GUIDE.md) · [Windows](WINDOWS.md) · **NFS** · [Maintenance](MAINTENANCE.md)
+[← README](../README.md) · [Install OpenWrt](INSTALL-OPENWRT.md) · [Setup guide](SETUP-GUIDE.md) · [Windows](WINDOWS.md) · **NFS** · [Phone backup](PHONE-BACKUP.md) · [Maintenance](MAINTENANCE.md)
 
 NFS lets Linux computers (and Macs) mount a NAS folder like a local disk: handy for
 homelab servers such as Proxmox, Docker hosts or media servers. It is an **optional plugin**:

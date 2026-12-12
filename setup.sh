@@ -29,14 +29,16 @@ kmod-fs-ntfs3 kmod-nls-utf8 kmod-nls-cp437 kmod-nls-iso8859-1 kmod-usb-storage-u
 luci-app-attendedsysupgrade owut rsync"
 
 SYSTEM_FILES="usr/sbin/nas-fan usr/sbin/nas-alert usr/sbin/nas-watch usr/sbin/nas-usb usr/sbin/nas-names
-usr/sbin/nas-recycle-clean usr/sbin/nas-coldsync usr/sbin/nas-poweroff usr/sbin/nas-nfs
+usr/sbin/nas-recycle-clean usr/sbin/nas-coldsync usr/sbin/nas-poweroff usr/sbin/nas-nfs usr/sbin/nas-syncthing
 etc/init.d/nas-fan etc/init.d/nas-watch etc/init.d/nas-datamount etc/init.d/nas-usb etc/init.d/nas-poweroff
+etc/init.d/nas-syncthing
 etc/hotplug.d/block/30-nas-usb"
 
 # kept across OpenWrt upgrades (added to /etc/sysupgrade.conf)
 KEEP="/usr/sbin/nas-fan /usr/sbin/nas-alert /usr/sbin/nas-watch /usr/sbin/nas-usb /usr/sbin/nas-names
-/usr/sbin/nas-recycle-clean /usr/sbin/nas-coldsync /usr/sbin/nas-poweroff /usr/sbin/nas-nfs
+/usr/sbin/nas-recycle-clean /usr/sbin/nas-coldsync /usr/sbin/nas-poweroff /usr/sbin/nas-nfs /usr/sbin/nas-syncthing
 /etc/init.d/nas-fan /etc/init.d/nas-watch /etc/init.d/nas-datamount /etc/init.d/nas-usb /etc/init.d/nas-poweroff
+/etc/init.d/nas-syncthing
 /etc/rc.d/S15nas-fan /etc/rc.d/K90nas-fan /etc/rc.d/S99nas-watch /etc/rc.d/K10nas-watch /etc/rc.d/S14nas-datamount
 /etc/rc.d/S97nas-usb /etc/rc.d/S99nas-poweroff /etc/rc.d/K99nas-poweroff
 /etc/hotplug.d/block/30-nas-usb /etc/crontabs/root /etc/samba/smb.conf.template /etc/avahi/services/nas.service

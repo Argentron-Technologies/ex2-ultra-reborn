@@ -370,10 +370,10 @@ return view.extend({
 				]);
 				return E('div', { class: 'nas-list-row' }, [
 					E('span', {}, _(s.name)),
-					[ 'poweroff', 'wol', 'recycle', 'idle', 'nfs' ].indexOf(s.id) >= 0
+					[ 'poweroff', 'wol', 'recycle', 'idle', 'nfs', 'syncthing' ].indexOf(s.id) >= 0
 						? E('button', { class: 'nas-chip nas-chip-btn',
-							title: { wol: _('Wake-on-LAN settings'), recycle: _('Recycle bin settings'), idle: _('Disk sleep settings'), nfs: _('Open the NFS page') }[s.id] || _('Change idle power-off'),
-							click: () => s.id == 'wol' ? this.wol(s) : s.id == 'nfs' ? (location.href = L.url('admin/nas/nfs')) : s.id == 'recycle' ? this.recycle(s.days, s.enabled !== false)
+							title: { wol: _('Wake-on-LAN settings'), recycle: _('Recycle bin settings'), idle: _('Disk sleep settings'), nfs: _('Open the NFS page'), syncthing: _('Open the Phone backup page') }[s.id] || _('Change idle power-off'),
+							click: () => s.id == 'wol' ? this.wol(s) : s.id == 'nfs' ? (location.href = L.url('admin/nas/nfs')) : s.id == 'syncthing' ? (location.href = L.url('admin/nas/phones')) : s.id == 'recycle' ? this.recycle(s.days, s.enabled !== false)
 								: s.id == 'idle' ? this.diskSleep(s.state == 'off' ? 0 : Math.round(s.minutes || 0)) : this.idlePoweroff(s.hours || 0) },
 							[ state, nas.icon('edit', 'nas-ico') ])
 						: state
