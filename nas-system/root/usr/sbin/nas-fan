@@ -6,7 +6,8 @@
 # Every INTERVAL seconds: read SoC temp + temps of disks that are spinning
 # (disks in standby are skipped so they are never woken), pick a fan level.
 # Safety: unreadable temperature -> full speed; service stop -> full speed + orange LED;
-# fan stall -> kick at full speed, red blinking LED if it stays stopped.
+# fan stall -> kick at full speed, red blinking LED if it stays stopped; back to normal
+# once it is seen spinning again, never again below the level it stalled at (until reboot).
 
 TTY=/dev/ttyS1
 INTERVAL=30
@@ -170,10 +171,14 @@ rm -f /tmp/nas-fan.rpm
 lower=0
 upwait=$((UP_DISK_CYCLES - 1))   # the start already chose a level for warm disks
 n=0
+floor=50      # lowest level allowed; raised one step (until reboot) when the fan stalls at a level
+stalled=0     # 1 = fan was found stopped: full speed + red LED until it is seen spinning again
 while :; do
 	sleep "$INTERVAL" & wait $!   # interruptible, so the TERM trap runs at once
 	a=$(fan_action)
 	next_level "$cur" "$a"
+	[ "$stalled" = 1 ] && new=FF                    # hold full speed until the fan is seen spinning
+	[ $((0x$new)) -lt $((0x$floor)) ] && new=$floor  # never below a level the fan stalled at
 	[ "$new" != "$cur" ] && log "fan $cur -> $new ($a: $(cat /tmp/nas-fan.status 2>/dev/null))"
 	cur=$new
 	set_fan "$cur"
@@ -185,11 +190,19 @@ while :; do
 			log "fan stopped at level $cur, kicking at full speed"
 			set_fan FF; sleep 5; set_fan "$cur"; sleep 3
 			if [ "$(fan_rpm)" = 0 ]; then
+				# it stalls at this level: never use it again until reboot
+				[ "$cur" != FF ] && [ $((0x$cur)) -ge $((0x$floor)) ] && {
+					floor=$(step "$cur" 1); log "lowest fan level is now $floor"; }
 				log "fan still not spinning: staying at full speed"
-				cur=FF; set_fan FF; set_led 24
+				cur=FF; set_fan FF; set_led 24; stalled=1
 			fi
 			echo 0 > /tmp/nas-fan.rpm
 		else
+			if [ "$stalled" = 1 ] && [ "$r" -gt 0 ] 2>/dev/null; then
+				# spinning again: back to normal, blue LED; slow down from full speed as usual
+				stalled=0; set_led 11
+				log "fan spinning again ($r rpm): back to normal, lowest level $floor"
+			fi
 			save_rpm
 		fi
 	fi
