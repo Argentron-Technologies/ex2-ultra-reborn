@@ -116,7 +116,18 @@ You get an e-mail when the rebuild starts and when it finishes.
 - The fan slows down by one step per 5 minutes while everything is cool. It goes to full
   speed during a RAID rebuild or check, or if a sensor can't be read.
 - If the fan stops, it gets a kick at full speed. If it still doesn't spin, the LED blinks
-  red and you get an e-mail.
+  red and you get an e-mail. Once it spins again the LED goes back to blue, and the fan
+  stays at least one step above the speed it stopped at until the next reboot.
+- **Fan stops at its slowest speed?** An older or dusty fan can stop and restart at the
+  lowest level, so the dashboard shows no speed and you get *Fan has stopped* e-mails.
+  First clean the fan. If it still happens, make the next level the slowest (a little
+  louder):
+
+  ```sh
+  uci set nas-alert.main.fan_min_level=60; uci commit nas-alert; /etc/init.d/nas-fan restart
+  ```
+
+  `uci delete nas-alert.main.fan_min_level` goes back to the default (`50`).
 - **Overheat shutdown** after 3 minutes over the limit: disk 70 °C, board 82 °C, processor
   100 °C (in `/etc/config/nas-alert`).
 

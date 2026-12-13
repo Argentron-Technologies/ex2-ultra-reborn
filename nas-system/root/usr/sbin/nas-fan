@@ -12,6 +12,10 @@
 TTY=/dev/ttyS1
 INTERVAL=30
 LEVELS="50 60 80 A0 C0 FF"      # stock fan: 50 ~ 2300 rpm, FF = full
+# lowest level used (default 50). An older or dusty fan can stop and restart at 50, which reads as
+# 0 rpm; then set 60: uci set nas-alert.main.fan_min_level=60; uci commit; /etc/init.d/nas-fan restart
+MIN_LEVEL=$(uci -q get nas-alert.main.fan_min_level)
+case " $LEVELS " in *" $MIN_LEVEL "*) [ "$MIN_LEVEL" != FF ] || MIN_LEVEL=50 ;; *) MIN_LEVEL=50 ;; esac
 # WD's own rules for this model (/etc/wd/BVBZ-thermal.xml, WD fw 5.29.102), all in °C:
 #               one step faster if >   full speed if >   may slow down when ALL are <
 #   board              64                   73                   56
@@ -160,7 +164,7 @@ trap on_term TERM INT
 
 mcu "03 01 00 00 00"   # device ready: power LED stops blinking
 set_led 11
-case "$(fan_action)" in MAX) cur=FF ;; UP|UPDISK) cur=60 ;; *) cur=50 ;; esac
+case "$(fan_action)" in MAX) cur=FF ;; UP|UPDISK) cur=$(step "$MIN_LEVEL" 1) ;; *) cur=$MIN_LEVEL ;; esac
 set_fan "$cur"
 log "started, fan level $cur ($(cat /tmp/nas-fan.status 2>/dev/null))"
 # show the speed soon, not after 5 min. Wait until the fan has settled at the new level: a restart
@@ -171,7 +175,7 @@ rm -f /tmp/nas-fan.rpm
 lower=0
 upwait=$((UP_DISK_CYCLES - 1))   # the start already chose a level for warm disks
 n=0
-floor=50      # lowest level allowed; raised one step (until reboot) when the fan stalls at a level
+floor=$MIN_LEVEL   # lowest level allowed; raised one step (until reboot) when the fan stalls at a level
 stalled=0     # 1 = fan was found stopped: full speed + red LED until it is seen spinning again
 while :; do
 	sleep "$INTERVAL" & wait $!   # interruptible, so the TERM trap runs at once
