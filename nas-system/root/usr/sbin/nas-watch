@@ -120,7 +120,8 @@ check_fan() {
 	if pidof nas-fan >/dev/null 2>&1 || pgrep -f /usr/sbin/nas-fan >/dev/null; then :; else
 		alert fan_service "Fan control is not running" "The nas-fan service has stopped, so the fan is no longer adjusted for temperature." 6
 	fi
-	if [ -n "$lvl" ] && [ -n "$rpm" ] && [ "$rpm" -eq 0 ] 2>/dev/null; then
+	if [ "$lvl" = 00 ]; then rm -f $S/fan0   # nas-fan stopped the fan on purpose (everything cool, like WD)
+	elif [ -n "$lvl" ] && [ -n "$rpm" ] && [ "$rpm" -eq 0 ] 2>/dev/null; then
 		n=$(( $(cat $S/fan0 2>/dev/null || echo 0) + 1 )); echo $n > $S/fan0
 		[ $n -ge 3 ] && alert fan_stop "Fan has stopped" "The fan reports 0 rpm while it should be spinning. The NAS may overheat." 6
 	else rm -f $S/fan0; fi
