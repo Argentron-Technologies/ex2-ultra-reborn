@@ -28,7 +28,10 @@ case " $LEVELS " in *" $MIN_LEVEL "*) [ "$MIN_LEVEL" != FF ] || MIN_LEVEL=50 ;; 
 # the fan at its quietest; issue #7). Disks warm up and cool down over minutes, so for them the fan
 # steps up at most once every UP_DISK_CYCLES checks; otherwise it would reach full speed before
 # the disks had time to cool. Board and processor step up at once, like WD.
-DOWN_CYCLES=10                   # slow down one step per 5 min of everything cool (WD: one step per 300 s)
+# Like WD's thermal.xml (decrement_fan ... limit="0"): when everything has been cool for a while
+# at the lowest level, the fan is stopped completely; it restarts as soon as anything warms up.
+DOWN_CYCLES=5                    # slow down one step per 2.5 min of everything cool (WD: one step per 300 s;
+                                 # halved so the fan reaches its silent off state sooner)
 UP_DISK_CYCLES=4                 # disks too warm: one step faster per 2 min at most
 
 log() { logger -t nas-fan "$*"; }
@@ -177,18 +180,42 @@ upwait=$((UP_DISK_CYCLES - 1))   # the start already chose a level for warm disk
 n=0
 floor=$MIN_LEVEL   # lowest level allowed; raised one step (until reboot) when the fan stalls at a level
 stalled=0     # 1 = fan was found stopped: full speed + red LED until it is seen spinning again
+off=0         # 1 = fan deliberately stopped (everything cool, like WD's limit="0")
+offwait=0     # DOWN cycles spent at the lowest level before stopping the fan
 while :; do
 	sleep "$INTERVAL" & wait $!   # interruptible, so the TERM trap runs at once
 	a=$(fan_action)
-	next_level "$cur" "$a"
-	[ "$stalled" = 1 ] && new=FF                    # hold full speed until the fan is seen spinning
-	[ $((0x$new)) -lt $((0x$floor)) ] && new=$floor  # never below a level the fan stalled at
-	[ "$new" != "$cur" ] && log "fan $cur -> $new ($a: $(cat /tmp/nas-fan.status 2>/dev/null))"
-	cur=$new
-	set_fan "$cur"
+	if [ "$off" = 1 ]; then
+		# stopped on purpose: stay off while everything is cool, wake up at once otherwise
+		if [ "$a" != DOWN ]; then
+			off=0; cur=$floor
+			log "fan was off, back to $cur ($a: $(cat /tmp/nas-fan.status 2>/dev/null))"
+			set_fan "$cur"
+			(sleep 20; save_rpm) &   # fresh reading soon, like at startup
+		fi
+	else
+		next_level "$cur" "$a"
+		[ "$stalled" = 1 ] && new=FF                    # hold full speed until the fan is seen spinning
+		[ $((0x$new)) -lt $((0x$floor)) ] && new=$floor  # never below a level the fan stalled at
+		# WD's end of the ramp (decrement_fan limit="0"): lowest level held for another full
+		# cool period -> stop the fan. nas-watch knows level 00 is deliberate, not a stall.
+		if [ "$a" = DOWN ] && [ $((0x$cur)) -le $((0x$floor)) ] && [ "$stalled" != 1 ]; then
+			offwait=$((offwait + 1))
+			if [ "$offwait" -ge "$DOWN_CYCLES" ]; then
+				off=1; offwait=0; new=00
+				rm -f /tmp/nas-fan.rpm   # dashboard would show the last speed as if it were current
+				log "everything cool: fan off (WD's thermal.xml does the same, limit=0)"
+			fi
+		else
+			offwait=0
+		fi
+		[ "$new" != "$cur" ] && [ "$new" != 00 ] && log "fan $cur -> $new ($a: $(cat /tmp/nas-fan.status 2>/dev/null))"
+		cur=$new
+		set_fan "$cur"
+	fi
 
 	n=$((n + 1))
-	if [ $((n % 10)) -eq 0 ]; then   # every 5 min: make sure the fan really spins
+	if [ $((n % 10)) -eq 0 ] && [ "$off" != 1 ]; then   # every 5 min: make sure the fan really spins
 		r=$(fan_rpm)
 		if [ "$r" = 0 ]; then
 			log "fan stopped at level $cur, kicking at full speed"
