@@ -113,8 +113,17 @@ You get an e-mail when the rebuild starts and when it finishes.
   quietest. Disks warm up and cool down slowly, so for them the fan goes up one step at most
   every 2 minutes instead of racing to full speed. Below 46 °C the dashboard says *Normal*,
   46–54 °C *Warm*: both are fine for NAS disks.
-- The fan slows down by one step per 5 minutes while everything is cool. It goes to full
-  speed during a RAID rebuild or check, or if a sensor can't be read.
+- The fan slows down by one step per 2.5 minutes while everything is cool, then stops
+  completely, like on WD's firmware. No e-mail is sent for that. When something warms up it
+  starts again with a short kick at full speed. It goes to full speed during a RAID rebuild
+  or check, or if a sensor can't be read.
+- **Never stop the fan**, only slow it down:
+
+  ```sh
+  uci set nas-alert.main.fan_always_on=1; uci commit nas-alert; /etc/init.d/nas-fan restart
+  ```
+
+  `uci delete nas-alert.main.fan_always_on` goes back to the default (stop when cool).
 - If the fan stops, it gets a kick at full speed. If it still doesn't spin, the LED blinks
   red and you get an e-mail. Once it spins again the LED goes back to blue, and the fan
   stays at least one step above the speed it stopped at until the next reboot.
