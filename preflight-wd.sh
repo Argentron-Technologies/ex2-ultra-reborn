@@ -36,13 +36,15 @@ EXPECT_MTD='00500000 U-Boot
 # file /dev/ex2rb-mtdNro, removed right after: the kernel's "mtdNro" (Linux 4.14 mtdcore.c:
 # major 90, minor 2N+1, also listed in /sys/class/mtd/mtdNro/dev; mtdchar.c refuses writes on
 # odd minors). It goes in /dev because /tmp is often mounted nodev (device files can't be opened
-# there; seen on OpenWrt). nanddump (as the OpenWrt wiki suggests; it opens O_RDONLY) when the
-# firmware has it, else a plain read. The temporary node is always read plainly: nanddump finds
-# the MTD device by the even minor of /dev/mtdN, so it fails on an mtdNro node with
-# "mtd_get_dev_info failed" (mtd-utils lib/libmtd.c dev_node2num; issue #7).
+# there; seen on OpenWrt). A plain `cat` of the char device (even minor, or the read-only node)
+# is byte-exact and needs no version checks; WD's own nanddump is an old mtd-utils build that
+# rejects -q, and without -q it interleaves OOB/ECC bytes, which would not be a raw dump.
 # windows/preflight-wd.ps1 has the same line ($DumpOne): keep both identical. It must stay one
 # line without %, double or single quotes (it goes through cmd.exe and sh on Windows).
-DUMP_ONE='(d=/dev/mtd@N@; t=/dev/ex2rb-mtd@N@ro; if [ ! -e $d ]; then v=$(cat /sys/class/mtd/mtd@N@ro/dev 2>/dev/null); [ -z $v ] && v=90:$((2*@N@+1)); rm -f $t; mknod $t c $(echo $v | cut -d: -f1) $(echo $v | cut -d: -f2) || exit 3; d=$t; fi; if [ $d != $t ] && command -v nanddump >/dev/null 2>&1; then nanddump -q $d; else cat $d; fi; r=$?; rm -f $t; exit $r) || exit 3'
+# No $((arith)) either: WD's busybox ash is built without math support, and fails the whole
+# payload with "you disabled math support" (even on partitions where the branch never runs).
+# So @R@ (the mtdNro minor, 2N+1) is computed locally, like @N@.
+DUMP_ONE='(d=/dev/mtd@N@; t=/dev/ex2rb-mtd@N@ro; if [ ! -e $d ]; then v=$(cat /sys/class/mtd/mtd@N@ro/dev 2>/dev/null); [ -z $v ] && v=90:@R@; rm -f $t; mknod $t c $(echo $v | cut -d: -f1) $(echo $v | cut -d: -f2) || exit 3; d=$t; fi; cat $d; r=$?; rm -f $t; exit $r) || exit 3'
 
 echo "== connecting to $NAS"
 info=$(ssh -o ConnectTimeout=8 "$NAS" '
@@ -86,7 +88,7 @@ if [ "$2" = --backup ]; then
 	n=0
 	printf '%s\n' "$mtd" | while read -r size name; do
 		f="$dir/mtd$n-$(echo "$name" | tr ' ' '_').bin"
-		ssh -n "$NAS" "$(printf '%s' "$DUMP_ONE" | sed "s/@N@/$n/g")" > "$f" || \
+		ssh -n "$NAS" "$(printf '%s' "$DUMP_ONE" | sed "s/@N@/$n/g; s/@R@/$((2*n+1))/g")" > "$f" || \
 			{ echo "STOP: mtd$n could not be read (ssh exit code $?). Try again." >&2; exit 1; }
 		got=$(wc -c < "$f" | tr -d ' ')
 		[ "$got" -eq $((0x$size)) ] || { echo "STOP: mtd$n read $got bytes, expected $((0x$size)). Try again." >&2; exit 1; }
